@@ -114,6 +114,9 @@ Argument details:
   Whether to request view-transition-aware patching
 - `focus`
   Focus mode after patching. Common values are handled by the client runtime such as preserving focus or moving to the first invalid field.
+  Restored controls receive text selection only when they support it. Native
+  inputs such as date pickers keep focus without interrupting the action
+  response; text inputs and textareas retain their end-of-value cursor.
 - `swap_delay`
   Delay before the swap step starts
 - `settle_delay`

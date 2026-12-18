@@ -2167,7 +2167,8 @@ const Hyper = (() => {
     if (
       focusState &&
       focusState.value !== null &&
-      (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)
+      (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) &&
+      node.selectionStart !== null
     ) {
       const len = String(node.value || "").length;
       node.setSelectionRange(len, len);
