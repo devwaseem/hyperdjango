@@ -131,6 +131,33 @@ class PageView(BaseLayout):
         )
 
     @action
+    def preserve_control_focus(self, request, control_type="date", value=""):
+        """Replace a focused control and continue processing the response."""
+        if control_type == "textarea":
+            content = (
+                '<textarea id="preserved-focus-input">'
+                f"{escape(value)}</textarea>"
+            )
+        else:
+            content = (
+                '<input id="preserved-focus-input" '
+                f'type="{escape(control_type)}" value="{escape(value)}" />'
+            )
+        return Actions(
+            HTML(
+                content=content,
+                target="#focus-result",
+                swap="inner",
+                strategy="replace",
+                focus="preserve",
+            ),
+            Event(
+                name="runtime-fixture:focus-complete",
+                payload={"control_type": control_type},
+            ),
+        )
+
+    @action
     def missing_target(self, request, **params):
         return HTML(
             content="<p>missing target</p>",

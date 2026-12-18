@@ -69,6 +69,45 @@ test("patches local and global Alpine signals and honors explicit focus and life
   ]));
 });
 
+for (const scenario of [
+  { type: "date", initial: "2026-08-03", updated: "2026-08-04", selection: null },
+  { type: "text", initial: "before", updated: "after replacement", selection: 17 },
+  { type: "textarea", initial: "before", updated: "after\nreplacement", selection: 17 },
+]) {
+  test(`preserves ${scenario.type} focus across replacement and completes the response`, async ({ page }) => {
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.goto("/runtime-fixtures/");
+    await waitForAlpine(page);
+    await page.evaluate(({ type, initial }) => window.Hyper.action(
+      "preserve_control_focus",
+      { control_type: type, value: initial },
+      { method: "POST", key: "focus-control" },
+    ), scenario);
+    const input = page.locator("#preserved-focus-input");
+    await input.focus();
+    await captureRuntimeEvents(page, ["runtime-fixture:focus-complete"]);
+
+    await page.evaluate(({ type, updated }) => window.Hyper.action(
+      "preserve_control_focus",
+      { control_type: type, value: updated },
+      { method: "POST", key: "focus-control" },
+    ), scenario);
+
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue(scenario.updated);
+    expect(await input.evaluate((element) => element.selectionStart)).toBe(scenario.selection);
+    expect(await input.evaluate((element) => element.selectionEnd)).toBe(scenario.selection);
+    expect(await page.evaluate(() => window.__hyperRuntimeEvents)).toEqual([
+      expect.objectContaining({
+        name: "runtime-fixture:focus-complete",
+        detail: { control_type: scenario.type },
+      }),
+    ]);
+    expect(errors).toEqual([]);
+  });
+}
+
 test("initializes only missing signals and preserves stateful DOM islands", async ({ page }) => {
   await page.goto("/runtime-fixtures/");
   await waitForAlpine(page);

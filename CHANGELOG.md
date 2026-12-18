@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+- Preserve focus on native date and other non-text inputs without attempting
+  unsupported text selection or interrupting the remaining action response.
+  Text inputs and textareas retain their existing cursor behavior.
+
 ## 0.45.0 - 2026-10-15
 
 - Made enhanced links and GET forms participate in browser Navigation API
