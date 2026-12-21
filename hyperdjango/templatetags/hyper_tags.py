@@ -34,7 +34,9 @@ def _get_csp_nonce(context: template.Context) -> str | None:
     request = context.get("request")
     if not request:
         return None
-    return cast(str | None, getattr(request, "_csp_nonce", None))
+    nonce = getattr(request, "_csp_nonce", None)
+    # Django's LazyNonce is falsey until rendered; don't test its truthiness.
+    return str(nonce) if nonce is not None else None
 
 
 @register.simple_tag(takes_context=True)

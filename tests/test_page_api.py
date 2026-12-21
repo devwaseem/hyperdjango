@@ -4,6 +4,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from threading import Event as ThreadEvent
 from types import SimpleNamespace
 
 import django
@@ -11,7 +12,7 @@ import pytest
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.signals import got_request_exception
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 from django.template import Context, Engine
 from django.test import override_settings
 from django.test import RequestFactory
@@ -153,7 +154,7 @@ def test_dev_assets_use_runtime_vite_url_after_discovery(
         )
 
 
-def _render_hyperdjango_base_template() -> str:
+def _render_hyperdjango_base_template(request: HttpRequest | None = None) -> str:
     _ensure_settings()
     root = Path(__file__).resolve().parent.parent
     engine = Engine(
@@ -164,8 +165,9 @@ def _render_hyperdjango_base_template() -> str:
         },
     )
     template = engine.get_template("hyperdjango/base.html")
-    request = RequestFactory().get("/demo")
-    setattr(request, "_csp_nonce", "request-nonce")
+    if request is None:
+        request = RequestFactory().get("/demo")
+        setattr(request, "_csp_nonce", "request-nonce")
     page = SimpleNamespace(
         preload_imports=[],
         stylesheets=[],
@@ -232,42 +234,36 @@ def test_base_template_uses_debug_toolbar_setting_for_script_inclusion(
 
 
 
-def test_base_template_adds_nonce_to_runtime_scripts() -> None:
-    template = (
-        Path(__file__).resolve().parent.parent
-        / "hyperdjango"
-        / "templates"
-        / "hyperdjango"
-        / "base.html"
-    ).read_text()
+def test_base_template_realizes_lazy_nonce_before_rendering_assets() -> None:
+    csp = pytest.importorskip("django.middleware.csp")
+    _ensure_settings()
+    request = RequestFactory().get("/demo")
+    with override_settings(
+        HYPER_DEBUG_TOOLBAR=True,
+        SECURE_CSP={"script-src": ["<CSP_NONCE_SENTINEL>"]},
+        SECURE_CSP_REPORT_ONLY={},
+    ):
+        middleware = csp.ContentSecurityPolicyMiddleware(
+            lambda request: HttpResponse(_render_hyperdjango_base_template(request))
+        )
+        response = middleware(request)
 
-    assert "{% hyper_csp_nonce as hyper_nonce %}" in template
-    assert (
-        "<script src=\"{% static 'hyperdjango/hyper.js' %}\""
-        '{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}>'
-    ) in template
-    assert (
-        "<script src=\"{% static 'hyperdjango/hyper-alpine.js' %}\""
-        '{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}>'
-    ) in template
-    assert (
-        "<script src=\"{% static 'hyperdjango/hyper-debug-toolbar.js' %}\""
-        '{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}>'
-    ) in template
+    nonce = str(csp.get_nonce(request))
+    assert response.headers["Content-Security-Policy"] == f"script-src 'nonce-{nonce}'"
+    html = response.content.decode()
+    for source in (
+        "/static/hyperdjango/hyper.js",
+        "/static/hyperdjango/hyper-debug-toolbar.js",
+        "/static/hyperdjango/hyper-alpine.js",
+        "/application.js",
+    ):
+        assert f'src="{source}" nonce="{nonce}"' in html
 
 
-def test_client_runtime_applies_nonce_to_dynamic_scripts() -> None:
-    runtime = (
-        Path(__file__).resolve().parent.parent
-        / "hyperdjango"
-        / "static"
-        / "hyperdjango"
-        / "hyper.js"
-    ).read_text()
-
-    assert "function currentScriptNonce() {" in runtime
-    assert "script.nonce = nonce;" in runtime
-    assert "const nonce = fromScript.nonce || currentScriptNonce();" in runtime
+def test_base_template_without_nonce_middleware_omits_nonce_attributes() -> None:
+    _ensure_settings()
+    html = _render_hyperdjango_base_template(RequestFactory().get("/demo"))
+    assert " nonce=" not in html
 
 
 def test_debug_toolbar_bridge_refreshes_after_body_swaps() -> None:
@@ -1026,18 +1022,33 @@ def test_sync_stream_emits_heartbeat_comments_while_generator_is_idle() -> None:
 @override_settings(HYPER_SSE_HEARTBEAT_INTERVAL=0.02)
 def test_wsgi_stream_emits_heartbeat_comments_for_async_generator() -> None:
     _ensure_settings()
+    resume = ThreadEvent()
+    start = b'event: patch_signals\ndata: {"phase": "start"}\n\n'
+    done = b'event: patch_signals\ndata: {"phase": "done"}\n\n'
+    heartbeat = b": heartbeat\n\n"
 
     async def items():
         yield Signal(name="phase", value="start")
-        await asyncio.sleep(0.06)
+        assert await asyncio.to_thread(resume.wait, 5)
         yield Signal(name="phase", value="done")
 
-    chunks = list(to_action_http_response(items()).streaming_content)
+    response = to_action_http_response(items())
+    chunks = []
+    try:
+        for chunk in response.streaming_content:
+            chunks.append(chunk)
+            if chunk == heartbeat and start in chunks:
+                resume.set()
+    finally:
+        resume.set()
+        response.close()
 
-    assert chunks[0] == b'event: patch_signals\ndata: {"phase": "start"}\n\n'
-    assert b": heartbeat\n\n" in chunks[1:-2]
-    assert chunks[-2] == b'event: patch_signals\ndata: {"phase": "done"}\n\n'
-    assert chunks[-1] == b"event: end\ndata: {}\n\n"
+    assert [chunk for chunk in chunks if chunk != heartbeat] == [
+        start,
+        done,
+        b"event: end\ndata: {}\n\n",
+    ]
+    assert heartbeat in chunks[chunks.index(start) + 1 : chunks.index(done)]
 
 
 @override_settings(HYPER_SSE_HEARTBEAT_INTERVAL=0.02)
