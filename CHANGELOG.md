@@ -16,6 +16,8 @@ All notable changes to this project will be documented in this file.
   successful nonce rebasing does not imply violation-free reporting in that browser.
 - Refresh the locked Django and documentation-website Vite dependencies to
   patched versions without weakening the existing security checks.
+- Synchronize the WSGI heartbeat regression with its producer rather than
+  assuming worker startup always completes before the first heartbeat.
 
 ## 0.45.0 - 2026-10-15
 

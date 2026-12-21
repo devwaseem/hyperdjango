@@ -4,6 +4,7 @@ import asyncio
 import sys
 import time
 from pathlib import Path
+from threading import Event as ThreadEvent
 from types import SimpleNamespace
 
 import django
@@ -1021,18 +1022,33 @@ def test_sync_stream_emits_heartbeat_comments_while_generator_is_idle() -> None:
 @override_settings(HYPER_SSE_HEARTBEAT_INTERVAL=0.02)
 def test_wsgi_stream_emits_heartbeat_comments_for_async_generator() -> None:
     _ensure_settings()
+    resume = ThreadEvent()
+    start = b'event: patch_signals\ndata: {"phase": "start"}\n\n'
+    done = b'event: patch_signals\ndata: {"phase": "done"}\n\n'
+    heartbeat = b": heartbeat\n\n"
 
     async def items():
         yield Signal(name="phase", value="start")
-        await asyncio.sleep(0.06)
+        assert await asyncio.to_thread(resume.wait, 5)
         yield Signal(name="phase", value="done")
 
-    chunks = list(to_action_http_response(items()).streaming_content)
+    response = to_action_http_response(items())
+    chunks = []
+    try:
+        for chunk in response.streaming_content:
+            chunks.append(chunk)
+            if chunk == heartbeat and start in chunks:
+                resume.set()
+    finally:
+        resume.set()
+        response.close()
 
-    assert chunks[0] == b'event: patch_signals\ndata: {"phase": "start"}\n\n'
-    assert b": heartbeat\n\n" in chunks[1:-2]
-    assert chunks[-2] == b'event: patch_signals\ndata: {"phase": "done"}\n\n'
-    assert chunks[-1] == b"event: end\ndata: {}\n\n"
+    assert [chunk for chunk in chunks if chunk != heartbeat] == [
+        start,
+        done,
+        b"event: end\ndata: {}\n\n",
+    ]
+    assert heartbeat in chunks[chunks.index(start) + 1 : chunks.index(done)]
 
 
 @override_settings(HYPER_SSE_HEARTBEAT_INTERVAL=0.02)
