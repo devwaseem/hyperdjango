@@ -131,8 +131,11 @@ compatible with ordinary Django page responses.
 The returned head defaults to `hyper-head="merge"`. Unchanged `base`, `meta`,
 `link`, `style`, and `script` entries are retained; new route assets load before
 the body commits; previously managed entries absent from the response are
-removed. Existing scripts are not evaluated again, and new scripts retain CSP
-nonces.
+removed. Existing scripts are not evaluated again. New scripts/styles carry
+the original document nonce only when their incoming nonce is authorized by
+the same-origin response's enforcing CSP. See the
+[nonce contract and browser reporting limitation](reference/template-tags.md#hyper_stylesheets);
+unmarked scripts are not automatically nonced.
 
 Use `<head hyper-head="append">` to keep earlier managed entries, or
 `<head hyper-head="ignore">` to leave the current head untouched. Add

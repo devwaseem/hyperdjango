@@ -11,7 +11,7 @@ import pytest
 from django.conf import settings
 from django.core.exceptions import PermissionDenied
 from django.core.signals import got_request_exception
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 from django.template import Context, Engine
 from django.test import override_settings
 from django.test import RequestFactory
@@ -153,7 +153,7 @@ def test_dev_assets_use_runtime_vite_url_after_discovery(
         )
 
 
-def _render_hyperdjango_base_template() -> str:
+def _render_hyperdjango_base_template(request: HttpRequest | None = None) -> str:
     _ensure_settings()
     root = Path(__file__).resolve().parent.parent
     engine = Engine(
@@ -164,8 +164,9 @@ def _render_hyperdjango_base_template() -> str:
         },
     )
     template = engine.get_template("hyperdjango/base.html")
-    request = RequestFactory().get("/demo")
-    setattr(request, "_csp_nonce", "request-nonce")
+    if request is None:
+        request = RequestFactory().get("/demo")
+        setattr(request, "_csp_nonce", "request-nonce")
     page = SimpleNamespace(
         preload_imports=[],
         stylesheets=[],
@@ -232,42 +233,36 @@ def test_base_template_uses_debug_toolbar_setting_for_script_inclusion(
 
 
 
-def test_base_template_adds_nonce_to_runtime_scripts() -> None:
-    template = (
-        Path(__file__).resolve().parent.parent
-        / "hyperdjango"
-        / "templates"
-        / "hyperdjango"
-        / "base.html"
-    ).read_text()
+def test_base_template_realizes_lazy_nonce_before_rendering_assets() -> None:
+    csp = pytest.importorskip("django.middleware.csp")
+    _ensure_settings()
+    request = RequestFactory().get("/demo")
+    with override_settings(
+        HYPER_DEBUG_TOOLBAR=True,
+        SECURE_CSP={"script-src": ["<CSP_NONCE_SENTINEL>"]},
+        SECURE_CSP_REPORT_ONLY={},
+    ):
+        middleware = csp.ContentSecurityPolicyMiddleware(
+            lambda request: HttpResponse(_render_hyperdjango_base_template(request))
+        )
+        response = middleware(request)
 
-    assert "{% hyper_csp_nonce as hyper_nonce %}" in template
-    assert (
-        "<script src=\"{% static 'hyperdjango/hyper.js' %}\""
-        '{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}>'
-    ) in template
-    assert (
-        "<script src=\"{% static 'hyperdjango/hyper-alpine.js' %}\""
-        '{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}>'
-    ) in template
-    assert (
-        "<script src=\"{% static 'hyperdjango/hyper-debug-toolbar.js' %}\""
-        '{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}>'
-    ) in template
+    nonce = str(csp.get_nonce(request))
+    assert response.headers["Content-Security-Policy"] == f"script-src 'nonce-{nonce}'"
+    html = response.content.decode()
+    for source in (
+        "/static/hyperdjango/hyper.js",
+        "/static/hyperdjango/hyper-debug-toolbar.js",
+        "/static/hyperdjango/hyper-alpine.js",
+        "/application.js",
+    ):
+        assert f'src="{source}" nonce="{nonce}"' in html
 
 
-def test_client_runtime_applies_nonce_to_dynamic_scripts() -> None:
-    runtime = (
-        Path(__file__).resolve().parent.parent
-        / "hyperdjango"
-        / "static"
-        / "hyperdjango"
-        / "hyper.js"
-    ).read_text()
-
-    assert "function currentScriptNonce() {" in runtime
-    assert "script.nonce = nonce;" in runtime
-    assert "const nonce = fromScript.nonce || currentScriptNonce();" in runtime
+def test_base_template_without_nonce_middleware_omits_nonce_attributes() -> None:
+    _ensure_settings()
+    html = _render_hyperdjango_base_template(RequestFactory().get("/demo"))
+    assert " nonce=" not in html
 
 
 def test_debug_toolbar_bridge_refreshes_after_body_swaps() -> None:

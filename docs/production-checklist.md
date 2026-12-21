@@ -42,8 +42,12 @@ the client recomputes the destination default from its method. Set
   let a resume checkpoint bypass authentication, authorization, tenant, or resource
   validation
 - if using CSP, use Django's CSP middleware/context processor or otherwise
-  expose `request._csp_nonce` so HyperDjango can nonce rendered asset tags,
-  runtime scripts, and dynamically activated scripts
+  expose `request._csp_nonce` for rendered assets and runtime scripts
+- follow the [dynamic nonce contract](reference/template-tags.md#hyper_stylesheets):
+  nonce rebasing requires explicit authorization in the same-origin response's
+  enforcing CSP header; report-only or meta-only policies are not authorization
+- validate actual script execution, stylesheet application, and CSP reports in
+  supported browsers, including the documented detached-parser style reports
 - if `HYPER_DEBUG_TOOLBAR=True`, confirm that exposing sanitized traces, SQL,
   request metadata, replay, pause, and clear controls is intentional and protected by
   the deployment's access policy; otherwise disable it
