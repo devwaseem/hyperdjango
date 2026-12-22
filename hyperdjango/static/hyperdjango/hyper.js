@@ -8,6 +8,8 @@ const Hyper = (() => {
   const activeByAction = new Map();
   const activeByTarget = new Map();
   const loadedModuleScripts = new Map();
+  // Keep the original document's authorization even when its script nodes leave the DOM.
+  const documentNonce = document.currentScript?.nonce || document.querySelector("script[nonce]")?.nonce || "";
   const elementRequestKeys = new WeakMap();
   let nextElementRequestKey = 0;
   let networkOnline = typeof navigator === "undefined" ? true : navigator.onLine;
@@ -682,7 +684,7 @@ const Hyper = (() => {
       const script = document.createElement("script");
       script.type = "module";
       script.src = src;
-      const nonce = currentScriptNonce();
+      const nonce = documentNonce;
       if (nonce) {
         script.nonce = nonce;
       }
@@ -695,8 +697,70 @@ const Hyper = (() => {
     return promise;
   }
 
-  function currentScriptNonce() {
-    return document.querySelector("script[nonce]")?.nonce || "";
+  function responseNoncePolicy(response) {
+    if (!documentNonce || !response?.url || new URL(response.url).origin !== window.location.origin) {
+      return null;
+    }
+    const header = response.headers.get("Content-Security-Policy");
+    if (!header) {
+      return null;
+    }
+    const allowed = { script: null, style: null };
+    // A response may carry multiple enforcing policies. Respect the first
+    // occurrence of each directive and intersect their effective nonce sources.
+    for (const policy of header.split(",")) {
+      const directives = new Map();
+      for (const directive of policy.split(";")) {
+        const [name, ...sources] = directive.trim().split(/\s+/);
+        const key = name.toLowerCase();
+        if (key && !directives.has(key)) {
+          directives.set(key, sources);
+        }
+      }
+      for (const type of ["script", "style"]) {
+        const sources = directives.get(`${type}-src-elem`)
+          ?? directives.get(`${type}-src`)
+          ?? directives.get("default-src");
+        if (!sources) {
+          continue;
+        }
+        const nonces = new Set();
+        for (const source of sources) {
+          const match = /^'nonce-([A-Za-z0-9+/_-]+={0,2})'$/.exec(source);
+          if (match) {
+            nonces.add(match[1]);
+          }
+        }
+        allowed[type] = allowed[type] === null
+          ? nonces
+          : new Set([...allowed[type]].filter((nonce) => nonces.has(nonce)));
+      }
+    }
+    return allowed;
+  }
+
+  function copyResponseNonce(source, target, allowedNonces) {
+    const incoming = source.nonce;
+    if (incoming) {
+      // Only explicit authorization from the same-origin response may be
+      // carried into this document. Never bless unmarked or unmatched HTML.
+      target.nonce = allowedNonces?.has(incoming) ? documentNonce : incoming;
+    }
+  }
+
+  function normalizeStyleNonces(html, allowedNonces) {
+    if (!allowedNonces?.size || typeof html !== "string" || !/\bnonce\s*=/i.test(html)) {
+      return html;
+    }
+    const template = document.createElement("template");
+    template.innerHTML = html;
+    for (const node of template.content.querySelectorAll('style[nonce], link[rel~="stylesheet" i][nonce]')) {
+      if (allowedNonces.has(node.nonce)) {
+        // The nonce property is not reflected into serialized HTML.
+        node.setAttribute("nonce", documentNonce);
+      }
+    }
+    return template.innerHTML;
   }
 
   function csrfTokenFromCookie() {
@@ -766,6 +830,7 @@ const Hyper = (() => {
       ok: xhr.status >= 200 && xhr.status < 300,
       status: xhr.status,
       statusText: xhr.statusText,
+      url: xhr.responseURL,
       headers,
       text: async () => bodyText,
       json: async () => JSON.parse(bodyText),
@@ -778,6 +843,16 @@ const Hyper = (() => {
       let streamedLength = 0;
       let sseBuffer = "";
       let streamQueue = Promise.resolve();
+      let streamResponse = null;
+      const onStreamEvent = (event) => options.onSSEEvent(event, streamResponse);
+      xhr.addEventListener("readystatechange", () => {
+        if (xhr.readyState === 2) {
+          streamResponse = {
+            url: xhr.responseURL,
+            headers: parseXHRHeaders(xhr.getAllResponseHeaders()),
+          };
+        }
+      });
       xhr.open(meta.method, url, true);
       xhr.withCredentials = true;
 
@@ -814,7 +889,7 @@ const Hyper = (() => {
         }
         streamQueue = streamQueue.then(() => consumeSSEChunk(chunk, {
           buffer: sseBuffer,
-          onEvent: options.onSSEEvent,
+          onEvent: onStreamEvent,
         })).then((nextBuffer) => {
           sseBuffer = nextBuffer;
         });
@@ -824,7 +899,7 @@ const Hyper = (() => {
         streamQueue
           .then(() => consumeSSEChunk("", {
             buffer: sseBuffer,
-            onEvent: options.onSSEEvent,
+            onEvent: onStreamEvent,
             flush: true,
           }))
           .then(() => resolve(createXHRResponse(xhr)))
@@ -1139,7 +1214,7 @@ const Hyper = (() => {
           headers["X-Hyper-Request-ID"] = requestId;
         }
 
-        const onSSEEvent = async (event) => {
+        const onSSEEvent = async (event, streamResponse) => {
           if (Number.isFinite(event.retry) && event.retry >= 0) {
             retryInterval = event.retry;
           }
@@ -1164,7 +1239,7 @@ const Hyper = (() => {
             return;
           }
           try {
-            await options.onSSEEvent(event);
+            await options.onSSEEvent(event, streamResponse);
           } catch (error) {
             if (error && typeof error === "object") {
               error.hyperSSEHandlerError = true;
@@ -1224,7 +1299,7 @@ const Hyper = (() => {
             const contentType = response.headers.get("content-type") || "";
             if (expectSSE && contentType.includes("text/event-stream")) {
               if (!canUseXHRResponse(response)) {
-                await readSSEStream(response, onSSEEvent);
+                await readSSEStream(response, (event) => onSSEEvent(event, response));
               }
               if (!terminalEventSeen) {
                 const error = new Error("Hyper SSE stream closed before a terminal event.");
@@ -1568,7 +1643,7 @@ const Hyper = (() => {
                   resolvedTarget,
                   hasHtml ? payload.content : "",
                   resolvedSwap,
-                  { strategy: resolvedStrategy }
+                  { strategy: resolvedStrategy, response: context.response }
                 );
                 if (!ok && strict) {
                   throw new Error(`Hyper target not found: ${resolvedTarget}`);
@@ -1744,10 +1819,10 @@ const Hyper = (() => {
     return `${tag}:${node.getAttribute("type") || ""}:${node.textContent || ""}`;
   }
 
-  function cloneHeadAsset(node) {
+  function cloneHeadAsset(node, noncePolicy) {
     if (node.tagName.toLowerCase() === "script") {
       const script = document.createElement("script");
-      copyScriptAttributes(node, script);
+      copyScriptAttributes(node, script, noncePolicy?.script);
       if (node.hasAttribute("src")) {
         script.src = absoluteHeadUrl(node, "src");
       }
@@ -1755,6 +1830,9 @@ const Hyper = (() => {
       return script;
     }
     const clone = document.importNode(node, true);
+    if (node.matches('style, link[rel~="stylesheet" i]')) {
+      copyResponseNonce(node, clone, noncePolicy?.style);
+    }
     if (node.hasAttribute("href")) {
       clone.setAttribute("href", absoluteHeadUrl(node, "href"));
     }
@@ -1776,7 +1854,7 @@ const Hyper = (() => {
     });
   }
 
-  async function reconcileHead(doc) {
+  async function reconcileHead(doc, noncePolicy) {
     if (!doc || !doc.head) {
       return;
     }
@@ -1812,7 +1890,7 @@ const Hyper = (() => {
         keptIdentities.push(identity);
         continue;
       }
-      const clone = cloneHeadAsset(incoming);
+      const clone = cloneHeadAsset(incoming, noncePolicy);
       await appendHeadAsset(clone);
       nextManaged.add(clone);
       added.push(identity);
@@ -1877,7 +1955,7 @@ const Hyper = (() => {
     ].includes(type);
   }
 
-  function copyScriptAttributes(fromScript, toScript) {
+  function copyScriptAttributes(fromScript, toScript, allowedNonces) {
     for (const attr of Array.from(fromScript.attributes)) {
       if (attr.name.toLowerCase() === "nonce") {
         continue;
@@ -1885,15 +1963,11 @@ const Hyper = (() => {
       toScript.setAttribute(attr.name, attr.value);
     }
 
-    // Browsers intentionally hide nonce values from getAttribute() in some
-    // contexts, but expose them through the nonce property for CSP propagation.
-    const nonce = fromScript.nonce || currentScriptNonce();
-    if (nonce) {
-      toScript.nonce = nonce;
-    }
+    // nonce properties retain values that browsers hide from getAttribute().
+    copyResponseNonce(fromScript, toScript, allowedNonces);
   }
 
-  function activateScripts(root, previousSrcs = new Set()) {
+  function activateScripts(root, previousSrcs, allowedNonces) {
     const scripts = Array.from(root.querySelectorAll("script"));
     for (const inertScript of scripts) {
       if (!isExecutableScript(inertScript)) {
@@ -1904,7 +1978,7 @@ const Hyper = (() => {
       }
 
       const script = document.createElement("script");
-      copyScriptAttributes(inertScript, script);
+      copyScriptAttributes(inertScript, script, allowedNonces);
       script.textContent = inertScript.textContent || "";
       inertScript.replaceWith(script);
     }
@@ -2029,11 +2103,13 @@ const Hyper = (() => {
 
     const mode = normalizeSwap(swap);
     const strategy = normalizeStrategy(options.strategy);
+    const noncePolicy = responseNoncePolicy(options.response);
     const fullDocument = options.document || parseFullDocument(html, options.responseUrl);
     if (fullDocument) {
-      await reconcileHead(fullDocument);
+      await reconcileHead(fullDocument, noncePolicy);
     }
     const normalized = normalizeBodySwapHTML(el, html, mode, fullDocument);
+    normalized.html = normalizeStyleNonces(normalized.html, noncePolicy?.style);
     const previousScriptSrcs = normalized.activateScripts ? scriptSrcs() : new Set();
 
     if (mode === "none") {
@@ -2072,7 +2148,7 @@ const Hyper = (() => {
 
       morphInner(el, preserved.html, strategy);
       if (normalized.activateScripts) {
-        activateScripts(el, previousScriptSrcs);
+        activateScripts(el, previousScriptSrcs, noncePolicy?.script);
       }
       return true;
     } finally {
@@ -2352,7 +2428,7 @@ const Hyper = (() => {
                 resolvedTarget,
                 hasHtml ? result.data.html : "",
                 resolvedSwap,
-                { strategy: resolvedStrategy }
+                { strategy: resolvedStrategy, response: result.response }
               );
               if (!ok && strict) {
                 throw new Error(`Hyper target not found: ${resolvedTarget}`);
@@ -2392,7 +2468,7 @@ const Hyper = (() => {
         focus,
         mutate: async () => {
           await withViewTransition(transition, async () => {
-            const ok = await applySwap(target, result.data, swap, { strategy });
+            const ok = await applySwap(target, result.data, swap, { strategy, response: result.response });
             if (!ok && strict) {
               throw new Error(`Hyper target not found: ${target}`);
             }
@@ -2469,7 +2545,7 @@ const Hyper = (() => {
       sseRetry: retry,
       pauseWhenHidden,
       onUploadProgress,
-      onSSEEvent: async (event) => {
+      onSSEEvent: async (event, response) => {
         streamedEvents.push(event);
         if (event.event === "switch_action") {
           if (switchedAction) {
@@ -2492,6 +2568,7 @@ const Hyper = (() => {
           });
         }
         await handleActionStreamEvent(event, {
+          response,
           action,
           key: resolvedKey,
           url: resolvedUrl,
@@ -2650,6 +2727,7 @@ const Hyper = (() => {
                 strategy: resolvedStrategy,
                 document: fullDocument,
                 responseUrl: result.response.url || url,
+                response: result.response,
               });
               if (!ok && strict) {
                 throw new Error(`Hyper target not found: ${resolvedTarget}`);
@@ -2675,6 +2753,7 @@ const Hyper = (() => {
               strategy,
               document: fullDocument,
               responseUrl: result.response.url || url,
+              response: result.response,
             });
             if (!ok && strict) {
               throw new Error(`Hyper target not found: ${target}`);
@@ -3014,6 +3093,7 @@ const Hyper = (() => {
                     strategy,
                     document: fullDocument,
                     responseUrl: result.response.url || action,
+                    response: result.response,
                   });
                 });
               },

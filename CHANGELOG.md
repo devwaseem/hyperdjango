@@ -2,11 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.45.2 - 2026-12-22
 
 - Preserve focus on native date and other non-text inputs without attempting
   unsupported text selection or interrupting the remaining action response.
   Text inputs and textareas retain their existing cursor behavior.
+
+## 0.45.1 - 2026-12-21
+
+- Realize Django's lazy request nonce before rendering framework runtime and
+  module tags, so their nonce matches the response's CSP header.
+- Preserve the original document nonce across navigation, form, action, and
+  streamed responses. Rebase only script/style nonces explicitly authorized
+  by the same-origin response's enforcing CSP, respecting effective directives
+  and multiple policies. Unmarked or unmatched scripts no longer inherit a
+  nonce automatically; ordinary fragment scripts remain inert.
+- Keep explicit dynamic module loading independent of replacement DOM nonce
+  attributes. Document Chromium 151's separate detached-parser style reports;
+  successful nonce rebasing does not imply violation-free reporting in that browser.
+- Refresh the locked Django and documentation-website Vite dependencies to
+  patched versions without weakening the existing security checks.
+- Synchronize the WSGI heartbeat regression with its producer rather than
+  assuming worker startup always completes before the first heartbeat.
 
 ## 0.45.0 - 2026-10-15
 
