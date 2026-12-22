@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.45.2 - 2026-12-22
+
+- Preserve focus on native date and other non-text inputs without attempting
+  unsupported text selection or interrupting the remaining action response.
+  Text inputs and textareas retain their existing cursor behavior.
+
 ## 0.45.1 - 2026-12-21
 
 - Realize Django's lazy request nonce before rendering framework runtime and
