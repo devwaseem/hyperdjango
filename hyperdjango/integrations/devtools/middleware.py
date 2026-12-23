@@ -14,6 +14,7 @@ from django.conf import settings
 from django.templatetags.static import static
 from django.urls import NoReverseMatch, Resolver404, resolve, reverse
 
+from hyperdjango.assets.integrity import asset_integrity, integrity_attributes
 from hyperdjango.integrations.debug_toolbar.tracing import (
     RequestTrace,
     clear_trace,
@@ -360,16 +361,23 @@ class HyperDjangoDebugToolbarMiddleware:
         if marker < 0:
             return
 
-        nonce = escape(str(getattr(request, "csp_nonce", "")), quote=True)
+        request_nonce = getattr(request, "_csp_nonce", None)
+        nonce = escape(str(request_nonce), quote=True) if request_nonce is not None else ""
         nonce_attr = f' nonce="{nonce}"' if nonce else ""
         script_url = _versioned_static("dev-toolbar.js")
         styles_url = _versioned_static("dev-toolbar.css")
+        styles_integrity = asset_integrity(styles_url)
+        styles_attr = (
+            f' data-styles-integrity="{escape(styles_integrity, quote=True)}"'
+            if styles_integrity
+            else ""
+        )
         vite_url = get_vite_dev_server_url() if is_dev_env() else ""
         assets = (
-            f'<script src="{escape(script_url, quote=True)}" '
+            f'<script src="{escape(script_url, quote=True)}" {integrity_attributes(script_url)} '
             f'data-record-id="{escape(request_id, quote=True)}" '
             f'data-styles-url="{escape(styles_url, quote=True)}" '
-            f'data-history-url="{escape(history_url, quote=True)}" defer{nonce_attr}></script>'
+            f'data-history-url="{escape(history_url, quote=True)}"{styles_attr} defer{nonce_attr}></script>'
         )
         if vite_url:
             assets = assets.replace(

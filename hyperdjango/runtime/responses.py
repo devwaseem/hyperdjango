@@ -36,6 +36,7 @@ from hyperdjango.actions import (
     Signals,
     Toast,
 )
+from hyperdjango.assets.integrity import asset_integrity
 from hyperdjango.conf import get_sse_heartbeat_interval
 from hyperdjango.integrations.debug_toolbar.tracing import record_stream_item
 from hyperdjango.sse import (
@@ -613,7 +614,11 @@ def serialize_action_item(item: ActionItem) -> tuple[str, dict[str, Any]]:
             payload["replace_url"] = item.replace_url
         return "history", payload
     if isinstance(item, LoadJS):
-        return "load_js", {"src": item.src}
+        payload = {"src": item.src}
+        digest = asset_integrity(item.src)
+        if digest is not None:
+            payload["integrity"] = digest
+        return "load_js", payload
     raise TypeError(f"Unsupported action item type: {type(item).__name__}")
 
 

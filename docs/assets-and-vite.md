@@ -107,6 +107,63 @@ and expose only the built `assets/` directory through the web server. In
 particular, do not make `dist/.vite/manifest.json` or frontend source files
 public.
 
+## Optional Subresource Integrity
+
+Production projects can pin browser assets to the exact bytes collected by
+their trusted build:
+
+```bash
+npm run build
+python manage.py collectstatic --noinput
+python manage.py hyper_integrity --root /path/to/collected-static --output /private/integrity.json
+```
+
+Configure `HYPER_INTEGRITY_MANIFEST` to that private local JSON file in the
+deployed application. Generate it **after** all CSS/static postprocessing,
+and deploy the same collected bytes without rewriting them. The command
+requires an output outside the public static root and excludes
+`staticfiles.json`. It hashes the final files with SHA-384 and never fetches
+or trusts a remote asset to establish its expected digest.
+
+When configured, framework scripts, Vite entries, stylesheets, module
+preloads, action `LoadJS` modules, and development-toolbar assets carry SRI
+and anonymous CORS attributes. Missing or malformed production metadata and
+missing in-scope static entries fail closed; Django reports `hyperdjango.E007`
+for invalid configured metadata. Vite development mode deliberately excludes
+this production contract. Leaving the setting absent preserves the library's
+existing unsigned behavior.
+
+For additional static tags, use the same metadata without a page context:
+
+```django
+{% load static hyper_tags %}
+{% static "site.css" as stylesheet %}
+<link rel="stylesheet" href="{{ stylesheet }}" {% hyper_asset_attrs stylesheet %}>
+```
+
+`hyperdjango/base.html` emits one nonce-authorized integrity import map before
+module fetches. Custom base templates must place `{% hyper_integrity_importmap %}`
+before all module scripts and preloads. It covers every `.js` and `.mjs` file
+in the collection, including Vite's already-hashed original chunk names.
+Keep those originals available when Django also hashes entry filenames.
+The map uses actual public filenames, not a second static-manifest alias.
+
+Native import-map integrity is progressive enhancement: older browsers retain
+direct script/stylesheet SRI but do not gain transitive import verification.
+Document import maps do **not** cover workers. No browser-version floor or
+worker rewrite is introduced.
+
+Use immutable asset URLs and retain assets referenced by live documents and
+rolling releases; query parameters alone do not make an overwritten file
+immutable. Cross-origin static servers must return suitable CORS headers.
+A requested enhanced GET crossing integrity-map identities becomes a normal
+full navigation, rather than merging multiple maps. An action requesting a
+module outside the existing document map fails instead of silently loading
+an unpinned graph; the user must reload before using the new module. Asset
+errors never trigger an automatic draft-discarding reload or unsigned retry.
+Dynamic application endpoints such as Admin's translation catalog are not
+static assets and cannot use build-time SRI.
+
 ## Template Tags
 
 Load the tags:

@@ -59,3 +59,9 @@ The system uses specific tag classes for rendering:
 | `ModuleTag` | `<script type="module" src="..."></script>` |
 | `StyleSheetTag` | `<link rel="stylesheet" href="...">` |
 | `ModulePreloadTag`| `<link rel="modulepreload" href="...">` |
+
+When `HYPER_INTEGRITY_MANIFEST` is configured in production, these tags also
+emit the build's SHA-384 `integrity` and `crossorigin="anonymous"` attributes.
+Missing static metadata fails closed. See [the asset guide](../assets-and-vite.md#optional-subresource-integrity)
+for the `hyper_integrity` command, generic template tags, complete import map,
+and browser/rollout boundaries.

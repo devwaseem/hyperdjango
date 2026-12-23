@@ -4,6 +4,7 @@
 <!DOCTYPE html>
 <html lang="en">
     <head>
+        {% hyper_integrity_importmap %}
         {% block head %}
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -17,11 +18,14 @@
         <div id="hyper-csrf-token" hidden>{% csrf_token %}</div>
         {% block body %}
         {% endblock body %}
-        <script src="{% static 'hyperdjango/hyper.js' %}"{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}></script>
+        {% static 'hyperdjango/hyper.js' as hyper_runtime_url %}
+        <script src="{{ hyper_runtime_url }}" {% hyper_asset_attrs hyper_runtime_url %}{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}></script>
         {% if hyper_debug_toolbar_enabled %}
-            <script src="{% static 'hyperdjango/hyper-debug-toolbar.js' %}"{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}></script>
+            {% static 'hyperdjango/hyper-debug-toolbar.js' as hyper_debug_url %}
+            <script src="{{ hyper_debug_url }}" {% hyper_asset_attrs hyper_debug_url %}{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}></script>
         {% endif %}
-        <script src="{% static 'hyperdjango/hyper-alpine.js' %}"{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}></script>
+        {% static 'hyperdjango/hyper-alpine.js' as hyper_alpine_url %}
+        <script src="{{ hyper_alpine_url }}" {% hyper_asset_attrs hyper_alpine_url %}{% if hyper_nonce %} nonce="{{ hyper_nonce }}"{% endif %}></script>
         {% hyper_body_scripts %}
     </body>
 </html>

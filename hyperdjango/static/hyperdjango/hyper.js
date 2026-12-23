@@ -10,6 +10,16 @@ const Hyper = (() => {
   const loadedModuleScripts = new Map();
   // Keep the original document's authorization even when its script nodes leave the DOM.
   const documentNonce = document.currentScript?.nonce || document.querySelector("script[nonce]")?.nonce || "";
+  const integrityElement = document.querySelector('script[type="importmap"][data-hyper-integrity]');
+  const documentAssetIdentity = integrityElement?.dataset.hyperIntegrity || "";
+  const documentIntegrity = integrityElement
+    ? new Map(Object.entries(JSON.parse(integrityElement.textContent).integrity).map(([url, digest]) => {
+        if (typeof digest !== "string" || !/^sha384-[A-Za-z0-9+/]{64}$/.test(digest)) {
+          throw new Error("Invalid document asset integrity metadata.");
+        }
+        return [new URL(url, document.baseURI).href, digest];
+      }))
+    : null;
   const elementRequestKeys = new WeakMap();
   let nextElementRequestKey = 0;
   let networkOnline = typeof navigator === "undefined" ? true : navigator.onLine;
@@ -666,24 +676,32 @@ const Hyper = (() => {
     window.location.assign(url);
   }
 
-  function ensureModuleScript(src) {
+  function ensureModuleScript(src, responseIntegrity = null) {
     if (!src) {
       return Promise.resolve();
     }
-    if (loadedModuleScripts.has(src)) {
-      return loadedModuleScripts.get(src);
+    const resource = new URL(src, document.baseURI);
+    const url = resource.href;
+    resource.search = "";
+    resource.hash = "";
+    const pinnedIntegrity = documentIntegrity?.get(resource.href);
+    if (documentIntegrity && (!pinnedIntegrity || (responseIntegrity && responseIntegrity !== pinnedIntegrity))) {
+      return Promise.reject(new Error("Application assets have changed. Reload this page before loading a new module."));
     }
-    const existing = document.querySelector(`script[type="module"][src="${CSS.escape(src)}"]`);
-    if (existing) {
-      const promise = Promise.resolve();
-      loadedModuleScripts.set(src, promise);
-      return promise;
+    const integrity = pinnedIntegrity || responseIntegrity;
+    const key = `${url}:${integrity || ""}`;
+    if (loadedModuleScripts.has(key)) {
+      return loadedModuleScripts.get(key);
     }
 
     const promise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.type = "module";
       script.src = src;
+      if (integrity) {
+        script.integrity = integrity;
+        script.crossOrigin = "anonymous";
+      }
       const nonce = documentNonce;
       if (nonce) {
         script.nonce = nonce;
@@ -693,7 +711,7 @@ const Hyper = (() => {
       document.body.appendChild(script);
     });
 
-    loadedModuleScripts.set(src, promise);
+    loadedModuleScripts.set(key, promise);
     return promise;
   }
 
@@ -1655,7 +1673,7 @@ const Hyper = (() => {
         return;
       }
       case "load_js": {
-        await ensureModuleScript(payload.src || null);
+        await ensureModuleScript(payload.src || null, payload.integrity || null);
         return;
       }
       case "error": {
@@ -1791,7 +1809,7 @@ const Hyper = (() => {
     if (tag === "script") {
       const src = absoluteHeadUrl(node, "src");
       return src
-        ? `script:${node.getAttribute("type") || ""}:${src}`
+        ? `script:${node.getAttribute("type") || ""}:${src}:${node.getAttribute("integrity") || ""}:${node.getAttribute("crossorigin") || ""}`
         : `script:inline:${node.getAttribute("type") || ""}:${node.textContent || ""}`;
     }
     if (tag === "link") {
@@ -1801,6 +1819,8 @@ const Hyper = (() => {
         absoluteHeadUrl(node, "href"),
         node.getAttribute("as") || "",
         node.getAttribute("media") || "",
+        node.getAttribute("integrity") || "",
+        node.getAttribute("crossorigin") || "",
       ].join(":");
     }
     if (tag === "meta") {
@@ -1847,9 +1867,9 @@ const Hyper = (() => {
       document.head.appendChild(node);
       return Promise.resolve();
     }
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       node.addEventListener("load", resolve, { once: true });
-      node.addEventListener("error", resolve, { once: true });
+      node.addEventListener("error", () => reject(new Error("A response asset could not be loaded safely.")), { once: true });
       document.head.appendChild(node);
     });
   }
@@ -1939,7 +1959,7 @@ const Hyper = (() => {
 
   function scriptSrcs(root = document) {
     return new Set(
-      Array.from(root.querySelectorAll("script[src]")).map((script) => script.src)
+      Array.from(root.querySelectorAll("script[src]")).map((script) => `${script.src}:${script.integrity || ""}:${script.crossOrigin || ""}`)
     );
   }
 
@@ -1973,7 +1993,7 @@ const Hyper = (() => {
       if (!isExecutableScript(inertScript)) {
         continue;
       }
-      if (inertScript.src && previousSrcs.has(inertScript.src)) {
+      if (inertScript.src && previousSrcs.has(`${inertScript.src}:${inertScript.integrity || ""}:${inertScript.crossOrigin || ""}`)) {
         continue;
       }
 
@@ -2106,6 +2126,10 @@ const Hyper = (() => {
     const noncePolicy = responseNoncePolicy(options.response);
     const fullDocument = options.document || parseFullDocument(html, options.responseUrl);
     if (fullDocument) {
+      const incomingIdentity = fullDocument.querySelector('script[type="importmap"][data-hyper-integrity]')?.dataset.hyperIntegrity || "";
+      if (incomingIdentity !== documentAssetIdentity) {
+        throw new Error("Application assets have changed. Reload this page before applying this response.");
+      }
       await reconcileHead(fullDocument, noncePolicy);
     }
     const normalized = normalizeBodySwapHTML(el, html, mode, fullDocument);
@@ -2437,7 +2461,7 @@ const Hyper = (() => {
           });
         },
       });
-      await ensureModuleScript(result.data.js || null);
+      await ensureModuleScript(result.data.js || null, result.data.js_integrity || null);
       const handled = Boolean(
         result.data.redirect_to ||
           result.data.signals ||
@@ -2689,6 +2713,17 @@ const Hyper = (() => {
     if (result.blocked || result.aborted) {
       return result;
     }
+    const incomingDocument = parseFullDocument(
+      result.kind === "json" ? result.data.html : result.data,
+      result.response.url || url
+    );
+    if (incomingDocument && result.response.ok) {
+      const incomingIdentity = incomingDocument.querySelector('script[type="importmap"][data-hyper-integrity]')?.dataset.hyperIntegrity || "";
+      if (incomingIdentity !== documentAssetIdentity) {
+        window.location.assign(result.response.url || url);
+        return result;
+      }
+    }
 
     const strict = strictTargetsEnabled(strictTargets);
     const resolvedSwapDelay = parseDelay(swapDelay, 0);
@@ -2707,10 +2742,7 @@ const Hyper = (() => {
       const resolvedTransition =
         result.data.transition === undefined ? transition : Boolean(result.data.transition);
       const resolvedFocus = result.data.focus || focus || "preserve";
-      const fullDocument = parseFullDocument(
-        result.data.html,
-        result.response.url || url
-      );
+      const fullDocument = incomingDocument;
       const selectedHTML = select
         ? selectResponseFragment(fullDocument || document.implementation.createHTMLDocument(), select, resolvedSwap)
         : result.data.html;
@@ -2737,7 +2769,7 @@ const Hyper = (() => {
         },
       });
     } else if (target) {
-      const fullDocument = parseFullDocument(result.data, result.response.url || url);
+      const fullDocument = incomingDocument;
       const selectedHTML = select
         ? selectResponseFragment(fullDocument || document.implementation.createHTMLDocument(), select, swap)
         : result.data;
