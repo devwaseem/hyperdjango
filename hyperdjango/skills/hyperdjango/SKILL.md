@@ -59,6 +59,8 @@ HyperDjango discovers entries beside routed pages, layout packages, and standalo
 
 Keep page-only behavior beside the page. Put shared behavior in the narrowest layout or template package that owns it.
 
+For production SRI, generate `HYPER_INTEGRITY_MANIFEST` from the final collected bytes with `hyper_integrity`, keep it private beside the application, and publish immutable asset URLs. Custom base templates must emit `{% hyper_integrity_importmap %}` before modules/preloads; manual static tags use `{% hyper_asset_attrs url %}`. Never calculate trusted digests from a live CDN or retry unsigned after failure. Native import-map integrity is progressive enhancement, not an older-browser or worker guarantee. See the asset guide for rollout and CORS requirements.
+
 ## Add interactions with actions
 
 Use page handlers such as `get()` and `post()` for full-page rendering. Use `@action` for interaction-level updates:

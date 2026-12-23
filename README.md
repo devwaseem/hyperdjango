@@ -468,6 +468,13 @@ A production deployment serves Django normally and uses Vite's built manifest ra
 
 Keep Django CSRF protection enabled. Do not let proxies or CDNs cache action responses, and disable or access-protect the development request inspector in production.
 
+For optional build-backed Subresource Integrity, run `hyper_integrity` after
+static postprocessing and configure `HYPER_INTEGRITY_MANIFEST` to its private
+local output. Use immutable URLs and suitable cross-origin CORS headers.
+See the [SRI asset contract](https://hyperdjango.charingcrosscapital.com/docs/assets-and-vite#optional-subresource-integrity)
+for template integration, rolling-release behavior, and the older-browser and
+worker limitations of native import-map integrity.
+
 [Review the production checklist](https://hyperdjango.charingcrosscapital.com/docs/production-checklist) before deploying.
 
 ## AI coding assistants

@@ -8,6 +8,7 @@ from django.templatetags.static import static
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
 
+from hyperdjango.assets.integrity import integrity_attributes
 from hyperdjango.assets.manifest import ManifestEntry, load_manifest
 from hyperdjango.conf import get_vite_dev_server_url, is_dev_env
 
@@ -28,7 +29,11 @@ class AssetTag(ABC):
 @dataclass(frozen=True)
 class ModulePreloadTag(AssetTag):
     def render(self, nonce: str | None = None) -> SafeString:
-        return format_html('<link rel="modulepreload" href="{}" />', self.src)
+        return format_html(
+            '<link rel="modulepreload" href="{}" {} />',
+            self.src,
+            integrity_attributes(self.src),
+        )
 
 
 @dataclass(frozen=True)
@@ -36,9 +41,10 @@ class ModuleTag(AssetTag):
     def render(self, nonce: str | None = None) -> SafeString:
         nonce_attr = format_html(' nonce="{}"', nonce) if nonce else ""
         return format_html(
-            '<script type="module" src="{}"{}></script>',
+            '<script type="module" src="{}"{} {}></script>',
             self.resolved_src,
             nonce_attr,
+            integrity_attributes(self.resolved_src),
         )
 
 
@@ -54,7 +60,10 @@ class StyleSheetTag(AssetTag):
     def render(self, nonce: str | None = None) -> SafeString:
         nonce_attr = format_html(' nonce="{}"', nonce) if nonce else ""
         return format_html(
-            '<link rel="stylesheet" href="{}"{}>', self.src, nonce_attr
+            '<link rel="stylesheet" href="{}"{} {}>',
+            self.src,
+            nonce_attr,
+            integrity_attributes(self.src),
         )
 
 

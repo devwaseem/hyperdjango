@@ -108,6 +108,10 @@
   stylesheet.rel = "stylesheet";
   stylesheet.href = stylesUrl;
   if (script && script.nonce) stylesheet.nonce = script.nonce;
+  if (script && script.dataset.stylesIntegrity) {
+    stylesheet.integrity = script.dataset.stylesIntegrity;
+    stylesheet.crossOrigin = "anonymous";
+  }
   stylesheet.addEventListener(
     "load",
     async () => {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 from threading import Event as ThreadEvent
 from types import SimpleNamespace
@@ -42,6 +43,19 @@ from hyperdjango.routing.compiler import build_route_view
 from hyperdjango.runtime.dispatcher import dispatch_page, dispatch_page_async
 from hyperdjango.runtime.responses import compile_action_result, to_action_http_response
 from hyperdjango.sse import get_resume_checkpoint
+
+
+class _ScriptTagParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.scripts: dict[str, dict[str, str | None]] = {}
+
+    def handle_starttag(self, tag, attrs) -> None:
+        if tag == "script":
+            attributes = dict(attrs)
+            source = attributes.get("src")
+            if source:
+                self.scripts[source] = attributes
 
 
 def _read_streaming_response(response) -> bytes:
@@ -222,10 +236,6 @@ def test_base_template_uses_debug_toolbar_setting_for_script_inclusion(
 
     if debug_toolbar_enabled:
         assert (
-            '<script src="/static/hyperdjango/hyper-debug-toolbar.js" '
-            'nonce="request-nonce"></script>'
-        ) in html
-        assert (
             html.index("hyperdjango/hyper.js")
             < html.index("hyperdjango/hyper-debug-toolbar.js")
             < html.index("hyperdjango/hyper-alpine.js")
@@ -251,13 +261,15 @@ def test_base_template_realizes_lazy_nonce_before_rendering_assets() -> None:
     nonce = str(csp.get_nonce(request))
     assert response.headers["Content-Security-Policy"] == f"script-src 'nonce-{nonce}'"
     html = response.content.decode()
+    parser = _ScriptTagParser()
+    parser.feed(html)
     for source in (
         "/static/hyperdjango/hyper.js",
         "/static/hyperdjango/hyper-debug-toolbar.js",
         "/static/hyperdjango/hyper-alpine.js",
         "/application.js",
     ):
-        assert f'src="{source}" nonce="{nonce}"' in html
+        assert parser.scripts[source]["nonce"] == nonce
 
 
 def test_base_template_without_nonce_middleware_omits_nonce_attributes() -> None:

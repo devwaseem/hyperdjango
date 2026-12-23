@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.46.0 - 2026-12-23
+
+- Add optional build-backed SHA-384 Subresource Integrity for framework,
+  Vite, stylesheet, preload, action-module, and inspector assets, with a
+  private manifest built after static postprocessing by `hyper_integrity`.
+- Fail closed on invalid configured production metadata. Emit one
+  nonce-authorized module-integrity map before module loading, preserving
+  existing nonce behavior and direct SRI on older browsers.
+- Preserve integrity through dynamic loading and head reconciliation. Use a
+  full requested GET for successful cross-release navigation, but retain the
+  current document and drafts on failed responses. Keep query-bearing action
+  URLs compatible with their build metadata.
+- Document immutable asset delivery, CORS, and the lack of transitive module
+  protection in browsers without native import-map integrity or in workers.
+
 ## 0.45.2 - 2026-12-22
 
 - Preserve focus on native date and other non-text inputs without attempting

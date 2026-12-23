@@ -4,6 +4,9 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.checks import Error, Warning, register
+from django.core.exceptions import ImproperlyConfigured
+
+from hyperdjango.assets.integrity import render_integrity_importmap
 
 
 ENTRY_NAMES = {
@@ -121,3 +124,20 @@ def check_hyperdjango_project(app_configs, **kwargs):
             )
         )
     return messages
+
+
+@register()
+def check_asset_integrity_metadata(app_configs, **kwargs):
+    """Reject configured production integrity metadata that cannot be trusted."""
+    del app_configs, kwargs
+    try:
+        render_integrity_importmap()
+    except ImproperlyConfigured as exc:
+        return [
+            Error(
+                str(exc),
+                hint="Run hyper_integrity after collectstatic and deploy its private manifest with the same assets.",
+                id="hyperdjango.E007",
+            )
+        ]
+    return []

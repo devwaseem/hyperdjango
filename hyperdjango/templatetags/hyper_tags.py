@@ -7,6 +7,7 @@ from django.utils.html import format_html_join
 from django.utils.safestring import SafeString
 
 from hyperdjango.assets import AssetTag
+from hyperdjango.assets.integrity import integrity_attributes, render_integrity_importmap
 from hyperdjango.integrations.devtools import is_enabled
 from hyperdjango.page import HyperPageTemplate
 
@@ -42,6 +43,18 @@ def _get_csp_nonce(context: template.Context) -> str | None:
 @register.simple_tag(takes_context=True)
 def hyper_csp_nonce(context: template.Context) -> str:
     return _get_csp_nonce(context) or ""
+
+
+@register.simple_tag
+def hyper_asset_attrs(url: str) -> SafeString:
+    """Add integrity and CORS attributes to a rendered static asset URL."""
+    return integrity_attributes(url)
+
+
+@register.simple_tag(takes_context=True)
+def hyper_integrity_importmap(context: template.Context) -> SafeString:
+    """Pin all document modules before preloads or module scripts are emitted."""
+    return render_integrity_importmap(_get_csp_nonce(context))
 
 
 @register.simple_tag
