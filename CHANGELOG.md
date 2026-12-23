@@ -16,6 +16,9 @@ All notable changes to this project will be documented in this file.
   URLs compatible with their build metadata.
 - Document immutable asset delivery, CORS, and the lack of transitive module
   protection in browsers without native import-map integrity or in workers.
+- Update the website's scoped SVGO dependencies to patched `css-what` and
+  `domutils` releases while retaining its existing selector API. Keep the
+  security gates unchanged.
 
 ## 0.45.2 - 2026-12-22
 
