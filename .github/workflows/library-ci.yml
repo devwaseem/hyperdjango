@@ -8,6 +8,7 @@ on:
       - "example/**"
       - "pyproject.toml"
       - "uv.lock"
+      - "website/package.json"
       - "website/package-lock.json"
       - ".python-version"
       - ".github/workflows/library-ci.yml"
@@ -19,6 +20,7 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - ".python-version"
+      - "website/package.json"
       - "website/package-lock.json"
       - ".github/workflows/library-ci.yml"
 
