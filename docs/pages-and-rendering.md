@@ -34,6 +34,63 @@ class PageView(HyperView):
 <h1>{{ title }}</h1>
 ```
 
+## `AsyncHyperView`
+
+Use `AsyncHyperView` for pages that await asynchronous I/O or expose async actions:
+
+```python
+from hyperdjango.page import AsyncHyperView
+
+
+class PageView(AsyncHyperView):
+    async def get(self, request):
+        return {"title": "Dashboard"}
+```
+
+It inherits `HyperView`'s rendering and action APIs. Its default async `get()`
+returns an empty dictionary, so a page with only `get_context()` and actions still
+renders its `index.html` on GET. Existing synchronous `HyperView` pages need no
+migration.
+
+Under ASGI, async handlers and actions run on the request's event loop; concurrent
+requests can overlap at awaits, and cancellation reaches the awaiting handler.
+Async action generators remain lazy and run as their response is consumed. The
+action argument, error, and SSE protocols are unchanged.
+
+### The synchronous rendering boundary
+
+Django template rendering remains synchronous. Returning a dictionary from an
+async page handler renders the full page in a thread-sensitive worker; returning
+a dictionary from an action renders its target block there. Synchronous
+`get_context(request)`, context processors, and lazy values evaluated by the
+template run inside that same boundary. Keep `get_context()` synchronous and
+fetch async data in the handler before returning context updates.
+
+For explicit rendering inside an async handler, await `arender()`:
+
+```python
+from hyperdjango.actions import HTML, action
+from hyperdjango.page import AsyncHyperView
+
+
+class PageView(AsyncHyperView):
+    @action(method="POST")
+    async def preview(self, request):
+        html = await self.arender(
+            request=request,
+            relative_template_name="partials/preview.html",
+            context_updates={"message": "Hello"},
+        )
+        return HTML(content=html, target="#preview")
+```
+
+`arender()` returns an HTML string and wraps `self.render()` with
+`sync_to_async(..., thread_sensitive=True)`. `render()`, `render_block()`, and
+`render_template()` themselves remain synchronous; explicitly offload the latter
+two with `sync_to_async(..., thread_sensitive=True)` when calling them from async
+code. Do not call synchronous ORM or blocking I/O directly in an async handler.
+Cancellation cannot forcibly stop synchronous work already running in a worker.
+
 ## Plain Django `View`
 
 If you only want file-based routing, `PageView` can be a normal Django `View` subclass.

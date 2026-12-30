@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Add `AsyncHyperView` with a default async GET and awaited `arender()` API,
+  preserving existing synchronous `HyperView` pages.
+- Dispatch async handlers and actions natively on the request loop, preserving
+  concurrency, cancellation, lazy async streams, and the existing action protocol.
+- Keep synchronous handlers, form parsing, context construction, and full-page or
+  action-block template rendering in a thread-sensitive worker.
+- Preserve Django streaming responses returned by page handlers and actions
+  without consuming their content during dispatch.
+
 ## 0.46.0 - 2026-12-23
 
 - Add optional build-backed SHA-384 Subresource Integrity for framework,

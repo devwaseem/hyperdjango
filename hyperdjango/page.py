@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Generator, cast
 
+from asgiref.sync import sync_to_async
 from django.http import HttpRequest
 from django.http.response import HttpResponseBase
 from django.template import RequestContext, loader
@@ -456,6 +457,26 @@ class HyperView(HyperPageTemplate, HyperActionMixin, View):
         if type(self).view_is_async:
             return dispatch_page_async(self, request, **params)
         return dispatch_page_sync(self, request, **params)
+
+
+class AsyncHyperView(HyperView):
+    """Async-first page with synchronous context and template boundaries."""
+
+    async def get(self, request: HttpRequest, **params: Any) -> dict[str, Any]:
+        return {}
+
+    async def arender(
+        self,
+        *,
+        request: HttpRequest,
+        relative_template_name: str = "",
+        context_updates: dict[str, Any] | None = None,
+    ) -> str:
+        return await sync_to_async(self.render, thread_sensitive=True)(
+            request=request,
+            relative_template_name=relative_template_name,
+            context_updates=context_updates,
+        )
 
 
 class Page(HyperView):
