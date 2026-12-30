@@ -2,15 +2,19 @@
 
 import asyncio
 import threading
+from types import SimpleNamespace
 
 import django
 import pytest
 from asgiref.sync import ThreadSensitiveContext, sync_to_async
 from django.conf import settings
+from django.contrib.auth.decorators import login_required
 from django.core import signals
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse, StreamingHttpResponse
 from django.test import AsyncRequestFactory, override_settings
+from django.utils.decorators import method_decorator
+from django.utils.functional import SimpleLazyObject
 from hyperdjango import AsyncHyperView
 from hyperdjango.actions import HTML, action
 from hyperdjango.page import HyperPageTemplate, HyperView
@@ -242,6 +246,32 @@ def test_streaming_http_responses_pass_through_without_consumption(
     assert response.status_code == 202
     assert response["Content-Type"] == "text/plain"
     assert response["X-Stream"] == "preserved"
+
+
+@pytest.mark.skipif(django.VERSION < (5, 1), reason="Async auth decorators require Django 5.1")
+def test_async_dispatch_preserves_async_authentication_decorators():
+    @method_decorator(login_required, name="dispatch")
+    class Page(AsyncHyperView):
+        async def get(self, request):
+            return HttpResponse("authenticated")
+
+    async def exercise():
+        request = AsyncRequestFactory().get("/protected/")
+
+        def sync_user():
+            raise AssertionError("Authentication must use request.auser()")
+
+        async def async_user():
+            await asyncio.sleep(0)
+            return SimpleNamespace(is_authenticated=True)
+
+        request.user = SimpleLazyObject(sync_user)
+        request.auser = async_user
+        response = await Page.as_view()(request)
+        assert response.status_code == 200
+        assert response.content == b"authenticated"
+
+    asyncio.run(exercise())
 
 
 def test_async_view_does_not_wait_for_the_sync_worker() -> None:

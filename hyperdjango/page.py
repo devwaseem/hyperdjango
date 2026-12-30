@@ -462,6 +462,11 @@ class HyperView(HyperPageTemplate, HyperActionMixin, View):
 class AsyncHyperView(HyperView):
     """Async-first page with synchronous context and template boundaries."""
 
+    async def dispatch(
+        self, request: HttpRequest, *args: Any, **params: Any
+    ) -> HttpResponseBase:
+        return await dispatch_page_async(self, request, **params)
+
     async def get(self, request: HttpRequest, **params: Any) -> dict[str, Any]:
         return {}
 
