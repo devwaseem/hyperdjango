@@ -39,6 +39,24 @@ Notes:
 - if `APPEND_SLASH` is enabled, compiled routes include trailing slashes
 - route conflicts are detected at compile time
 
+## Async pages under ASGI
+
+Use `hyperdjango.page.AsyncHyperView` for async page handlers and actions.
+HyperDjango invokes async functions on the request loop, preserving overlapping
+I/O and request cancellation rather than running the entire dispatcher in a
+synchronous worker. Async generator actions are consumed lazily as streams.
+
+The sync boundary remains real: form parsing, synchronous handlers, and
+dictionary-result template rendering run in a thread-sensitive worker.
+`get_context()` stays synchronous; use `await self.arender(...)` for explicit
+HTML rendering from an async handler. See [Pages and Rendering](../pages-and-rendering.md)
+for the API and ORM/template boundaries.
+
+Use an ASGI deployment and async-compatible middleware for async request handling.
+Django's own sync middleware adaptation can still add worker boundaries; this API
+does not turn a WSGI deployment into an asynchronous server. Existing synchronous
+`HyperView` pages remain supported.
+
 ## HyperDjango Debug Toolbar
 
 The recommended HyperDjango development inspector is built in and has no external

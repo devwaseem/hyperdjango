@@ -7,6 +7,7 @@ In routed pages, `+page.py` must define a class named `PageView`.
 That class can inherit from:
 
 - `hyperdjango.page.HyperView`
+- `hyperdjango.page.AsyncHyperView`
 - `django.views.View`
 
 Requirements:
@@ -142,6 +143,59 @@ Fields:
 Limitation:
 
 - action-time partial rendering only exposes HTML and one body JS entry path
+
+## `AsyncHyperView`
+
+Import:
+
+```python
+from hyperdjango.page import AsyncHyperView
+```
+
+Inherits `HyperView`, including its dispatcher, actions, and synchronous rendering
+APIs. Use it for async routed pages; existing `HyperView` behavior is unchanged.
+
+### `get(request, **params)`
+
+The inherited async GET handler returns `{}`. Dispatch renders the default
+template using synchronous `get_context(request)` in a thread-sensitive worker.
+Override it with `async def get(...)` to await data and return context updates,
+an HTML string, or a Django response (including `StreamingHttpResponse`, which is
+passed through without consuming its stream).
+
+### `arender(request, relative_template_name="", context_updates=None)`
+
+Signature:
+
+```python
+async def arender(
+    self,
+    *,
+    request: HttpRequest,
+    relative_template_name: str = "",
+    context_updates: dict[str, Any] | None = None,
+) -> str:
+    ...
+```
+
+Await this method to render HTML using the same arguments and context merging as
+`render()`. It calls `self.render()` in a thread-sensitive worker, including custom
+render overrides, context construction, and lazy template evaluation. It does not
+make `render()`, `render_block()`, or `render_template()` asynchronous.
+
+### Native async dispatch
+
+Async HTTP handlers, async actions, and async action generators run on the
+request loop, without bridging the whole synchronous dispatcher. Synchronous
+handlers and action functions run in a thread-sensitive worker; awaitable results
+are then awaited on the original loop. Form parsing and dictionary-result
+rendering are also offloaded. Action dictionaries render the named target block
+(or action-name block), retaining the existing SSE protocol.
+
+Keep HTTP method overrides on an async view asynchronous, as required by Django's
+`View.as_view()`; synchronous `@action` methods remain supported. Low-level
+`dispatch_page_async(page, request, **params)` also supports synchronous HTTP
+handlers and the no-`get()` fallback to `get_context()` rendering.
 
 ## `HyperPageTemplate`
 

@@ -51,6 +51,23 @@ Route directories encode URL behavior:
 - `(marketing)/pricing/+page.py` groups files without changing the URL.
 - `[...path]/+page.py` captures the remaining path.
 
+## Choose the async boundary
+
+For async I/O or async actions, use `hyperdjango.page.AsyncHyperView`. Its inherited
+async GET renders the default template; override HTTP handlers with `async def`.
+Keep existing synchronous `HyperView` pages unchanged.
+
+Return dictionaries for automatic full-page or action-block rendering, or await
+`self.arender(request=request, context_updates=...)` for an HTML string. Keep
+`get_context()` synchronous: context and template evaluation run in a
+thread-sensitive worker. Explicit `render_block()` / `render_template()` calls
+from async code need `sync_to_async(..., thread_sensitive=True)`.
+
+Async actions and lazy async streams run on the request loop; synchronous actions
+remain supported. Use ASGI and async-compatible middleware for concurrency.
+Read the pages and rendering guide when mixing async data access with ORM or
+template work.
+
 ## Place frontend assets by ownership
 
 Use a nearby `entry.ts` or `entry.js` for body code and `entry.head.ts` or `entry.head.js` only for code that must run in the document head. Import CSS from the entry.

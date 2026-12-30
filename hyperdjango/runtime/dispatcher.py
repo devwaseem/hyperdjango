@@ -5,13 +5,14 @@ import json
 import logging
 from typing import Any
 
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from django.core import signals
 from django.core.exceptions import PermissionDenied
 from django.http import HttpRequest, HttpResponse
 from django.http import Http404
+from django.http.response import HttpResponseBase
 
-from hyperdjango.actions import ActionResult
+from hyperdjango.actions import ActionResult, BoundAction
 from hyperdjango.conf import get_switch_action_max_depth
 from hyperdjango.integrations.debug_toolbar.tracing import (
     operation as debug_operation,
@@ -50,11 +51,13 @@ async def _await_result(result: Any) -> Any:
     return await result
 
 
-def dispatch_page(page: Any, request: HttpRequest, **params: Any) -> HttpResponse:
+def dispatch_page(page: Any, request: HttpRequest, **params: Any) -> HttpResponseBase:
     return dispatch_page_sync(page, request, **params)
 
 
-def dispatch_page_sync(page: Any, request: HttpRequest, **params: Any) -> HttpResponse:
+def dispatch_page_sync(
+    page: Any, request: HttpRequest, **params: Any
+) -> HttpResponseBase:
     action_name = get_action_name(request) if is_action_request(request) else ""
     method = request.method if isinstance(request.method, str) else "GET"
     handler_name = f"action:{action_name}" if action_name else method.lower()
@@ -67,7 +70,9 @@ def dispatch_page_sync(page: Any, request: HttpRequest, **params: Any) -> HttpRe
         raise
 
 
-def _dispatch_page_sync(page: Any, request: HttpRequest, **params: Any) -> HttpResponse:
+def _dispatch_page_sync(
+    page: Any, request: HttpRequest, **params: Any
+) -> HttpResponseBase:
     if is_action_request(request):
         action_name = get_action_name(request)
         return _dispatch_action_sync(page, request, action_name=action_name, **params)
@@ -90,7 +95,7 @@ def _dispatch_page_sync(page: Any, request: HttpRequest, **params: Any) -> HttpR
 
 async def dispatch_page_async(
     page: Any, request: HttpRequest, **params: Any
-) -> HttpResponse:
+) -> HttpResponseBase:
     action_name = get_action_name(request) if is_action_request(request) else ""
     method = request.method if isinstance(request.method, str) else "GET"
     handler_name = f"action:{action_name}" if action_name else method.lower()
@@ -103,13 +108,21 @@ async def dispatch_page_async(
         raise
 
 
+async def _invoke_async(handler: Any, request: HttpRequest, **params: Any) -> Any:
+    function = handler.action.func if isinstance(handler, BoundAction) else handler
+    if inspect.iscoroutinefunction(function) or inspect.isasyncgenfunction(function):
+        result = handler(request, **params)
+    else:
+        result = await sync_to_async(handler, thread_sensitive=True)(request, **params)
+    return await result if inspect.isawaitable(result) else result
+
+
 async def _dispatch_page_async(
     page: Any, request: HttpRequest, **params: Any
-) -> HttpResponse:
+) -> HttpResponseBase:
     if is_action_request(request):
-        action_name = get_action_name(request)
         return await _dispatch_action_async(
-            page, request, action_name=action_name, **params
+            page, request, action_name=get_action_name(request), **params
         )
 
     request_method = request.method
@@ -117,20 +130,24 @@ async def _dispatch_page_async(
     handler_name = method.lower()
     if not hasattr(page, handler_name):
         if handler_name == "get" and hasattr(page, "get_context"):
-            return _to_full_response(page, request, _NO_PAGE_RESULT)
-        raise DispatchError(
-            f"Method {method} not allowed for page {page.__class__.__name__}"
+            result = _NO_PAGE_RESULT
+        else:
+            raise DispatchError(
+                f"Method {method} not allowed for page {page.__class__.__name__}"
+            )
+    else:
+        result = await _invoke_async(getattr(page, handler_name), request, **params)
+    if result is _NO_PAGE_RESULT or isinstance(result, dict):
+        # Django context processors, ORM-backed context, and templates are sync.
+        return await sync_to_async(_to_full_response, thread_sensitive=True)(
+            page, request, result
         )
-    handler = getattr(page, handler_name)
-    result = handler(request, **params)
-    if inspect.isawaitable(result):
-        result = await result
     return _to_full_response(page, request, result)
 
 
 def _dispatch_action_sync(
     page: Any, request: HttpRequest, action_name: str, **params: Any
-) -> HttpResponse:
+) -> HttpResponseBase:
     setattr(page, "_hyper_action_route_params", dict(params))
     depth_error = _switch_depth_error(request)
     if depth_error is not None:
@@ -213,7 +230,7 @@ def _dispatch_action_sync(
 
 async def _dispatch_action_async(
     page: Any, request: HttpRequest, action_name: str, **params: Any
-) -> HttpResponse:
+) -> HttpResponseBase:
     setattr(page, "_hyper_action_route_params", dict(params))
     depth_error = _switch_depth_error(request)
     if depth_error is not None:
@@ -233,7 +250,10 @@ async def _dispatch_action_async(
     if method_error is not None:
         return method_error
 
-    request_kwargs = _extract_action_kwargs(request)
+    # Form parsing may read a spooled body or invoke synchronous upload handlers.
+    request_kwargs = await sync_to_async(
+        _extract_action_kwargs, thread_sensitive=True
+    )(request)
     action_kwargs = {**request_kwargs, **params}
     debug_record_action(
         request,
@@ -254,43 +274,42 @@ async def _dispatch_action_async(
         return argument_error
     try:
         with debug_operation(request, "action"):
-            result = action_method(request, **action_kwargs)
-            if inspect.isawaitable(result):
-                result = await result
-    except PermissionDenied as exc:
+            result = await _invoke_async(action_method, request, **action_kwargs)
+    except (PermissionDenied, Http404) as exc:
         debug_record_exception(request, exc, phase="action")
-        message = str(exc).strip() or "Forbidden"
-        logger.warning(
-            "Hyper action '%s' denied on %s: %s",
+        status = 403 if isinstance(exc, PermissionDenied) else 404
+        message = str(exc).strip() or ("Forbidden" if status == 403 else "Not found")
+        await sync_to_async(logger.warning, thread_sensitive=True)(
+            "Hyper action '%s' rejected on %s: %s",
             action_name,
             request.path,
             message,
-            exc_info=True,
+            exc_info=exc,
         )
-        return _prepare_action_exception_response(request, status=403, message=message)
-    except Http404 as exc:
-        debug_record_exception(request, exc, phase="action")
-        message = str(exc).strip() or "Not found"
-        logger.warning(
-            "Hyper action '%s' not found on %s: %s",
-            action_name,
-            request.path,
-            message,
-            exc_info=True,
+        return _prepare_action_exception_response(
+            request, status=status, message=message
         )
-        return _prepare_action_exception_response(request, status=404, message=message)
     except Exception as exc:
         debug_record_exception(request, exc, phase="action")
-        signals.got_request_exception.send(sender=None, request=request)
-        logger.exception(
+        # Exception receivers inspect sys.exc_info(). Preserve that context in
+        # the worker; Signal.asend() on Django 5.2 schedules it away.
+        await sync_to_async(
+            signals.got_request_exception.send, thread_sensitive=True
+        )(sender=None, request=request)
+        await sync_to_async(logger.exception, thread_sensitive=True)(
             "Unhandled exception in hyper action '%s' on %s",
             action_name,
             request.path,
+            exc_info=exc,
         )
         return _prepare_action_exception_response(
             request, status=500, message="Internal server error"
         )
 
+    if isinstance(result, dict):
+        return await sync_to_async(_dispatch_action_result, thread_sensitive=True)(
+            page, request, action_name, result
+        )
     return _dispatch_action_result(page, request, action_name, result)
 
 
@@ -381,10 +400,10 @@ def _format_argument_names(arguments: dict[str, Any]) -> str:
 
 def _dispatch_action_result(
     page: Any, request: HttpRequest, action_name: str, result: Any
-) -> HttpResponse:
+) -> HttpResponseBase:
     debug_record_result(request, result)
     with debug_operation(request, "response preparation"):
-        if isinstance(result, HttpResponse):
+        if isinstance(result, HttpResponseBase):
             return ensure_action_response_headers(result)
         if isinstance(result, ActionResult):
             return to_action_http_response(result, request=request)
@@ -438,9 +457,9 @@ def _extract_action_kwargs(request: HttpRequest) -> dict[str, Any]:
     return kwargs
 
 
-def _to_full_response(page: Any, request: HttpRequest, result: Any) -> HttpResponse:
+def _to_full_response(page: Any, request: HttpRequest, result: Any) -> HttpResponseBase:
     with debug_operation(request, "response preparation"):
-        if isinstance(result, HttpResponse):
+        if isinstance(result, HttpResponseBase):
             return result
         if isinstance(result, str):
             return HttpResponse(result.encode())
