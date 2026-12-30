@@ -7,7 +7,8 @@ All notable changes to this project will be documented in this file.
 ## 0.47.0 - 2026-12-30
 
 - Add `AsyncHyperView` with a default async GET and awaited `arender()` API,
-  preserving existing synchronous `HyperView` pages.
+  preserving existing synchronous `HyperView` pages. Its async dispatch also
+  preserves Django's async-aware method decorators.
 - Dispatch async handlers and actions natively on the request loop, preserving
   concurrency, cancellation, lazy async streams, and the existing action protocol.
 - Keep synchronous handlers, form parsing, context construction, and full-page or
