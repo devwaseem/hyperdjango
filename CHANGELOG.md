@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## 0.47.0 - 2026-12-30
+
 - Add `AsyncHyperView` with a default async GET and awaited `arender()` API,
   preserving existing synchronous `HyperView` pages.
 - Dispatch async handlers and actions natively on the request loop, preserving
